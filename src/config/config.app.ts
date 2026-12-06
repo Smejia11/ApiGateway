@@ -1,27 +1,67 @@
-import { EnvNames } from "../enum";
-import { getEnvVariable } from "../utils";
+export type Env = Record<string, string | undefined>;
 
-const {
-  JWT_EXPIRES,
-  JWT_SECRET,
-  JWT_ALGORITHM,
-  JWT_SECRET_SERVICES,
-  JWT_EXPIRES_SERVICES,
-  JWT_ALGORITHM_SERVICES,
-} = EnvNames;
+export interface JwtConfig {
+  secret: string;
+  algorithm: string;
+}
 
-export const config = {
-  env: process.env.NODE_ENV || "dev",
-  tokens: {
-    jwt: {
-      jwtExpires: getEnvVariable(JWT_EXPIRES),
-      jwtSecret: getEnvVariable(JWT_SECRET),
-      jwtAlgorithm: getEnvVariable(JWT_ALGORITHM),
+export interface GatewayConfig {
+  env: string;
+  port: number;
+  /** Value for Express `trust proxy`: number of proxies in front of the gateway. */
+  trustProxy: number;
+  corsOrigins: string[];
+  upstreams: { core: string };
+  /** Milliseconds to wait for an upstream before answering 504. */
+  proxyTimeoutMs: number;
+  rateLimit: { windowMs: number; max: number };
+  tokens: { jwt: JwtConfig; jwtExternal: JwtConfig };
+}
+
+function required(env: Env, name: string): string {
+  const value = env[name];
+  if (!value) throw new Error(`Environment variable ${name} is missing.`);
+  return value;
+}
+
+function integer(env: Env, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0)
+    throw new Error(`Environment variable ${name} must be a non-negative integer.`);
+  return value;
+}
+
+function list(env: Env, name: string, fallback: string[]): string[] {
+  const raw = env[name];
+  if (!raw) return fallback;
+  return raw.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+/** Reads and validates the whole configuration once, at startup: a missing secret fails fast. */
+export function loadConfig(env: Env = process.env): GatewayConfig {
+  return {
+    // Unknown environments are treated as production: stack traces stay hidden.
+    env: env.NODE_ENV || "prod",
+    port: integer(env, "PORT", 9091),
+    trustProxy: integer(env, "TRUST_PROXY", 1),
+    corsOrigins: list(env, "CORS_ORIGINS", ["http://localhost:3004"]),
+    upstreams: { core: env.UPSTREAM_CORE_URL || "http://localhost:9087" },
+    proxyTimeoutMs: integer(env, "PROXY_TIMEOUT_MS", 30_000),
+    rateLimit: {
+      windowMs: integer(env, "RATE_LIMIT_WINDOW_MS", 15 * 60 * 1000),
+      max: integer(env, "RATE_LIMIT_MAX", 50),
     },
-    jwtExternal: {
-      jwtExpires: getEnvVariable(JWT_EXPIRES_SERVICES),
-      jwtSecret: getEnvVariable(JWT_SECRET_SERVICES),
-      jwtAlgorithm: getEnvVariable(JWT_ALGORITHM_SERVICES),
+    tokens: {
+      jwt: {
+        secret: required(env, "JWT_SECRET"),
+        algorithm: env.JWT_ALGORITHM || "HS256",
+      },
+      jwtExternal: {
+        secret: required(env, "JWT_SECRET_SERVICES"),
+        algorithm: env.JWT_ALGORITHM_SERVICES || "HS256",
+      },
     },
-  },
-};
+  };
+}

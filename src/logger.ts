@@ -1,24 +1,13 @@
-import pino from 'pino';
+import pino from "pino";
 
+const env = process.env.NODE_ENV;
+
+/**
+ * JSON to stdout, so the container platform collects it. Pretty output only in
+ * local development; silent under tests unless LOG_LEVEL says otherwise.
+ */
 export default pino({
-  level: process.env.NODE_ENV === 'prod' ? 'info' : 'debug',
+  level: process.env.LOG_LEVEL ?? (env === "test" ? "silent" : env === "dev" ? "debug" : "info"),
   timestamp: pino.stdTimeFunctions.isoTime,
-  transport: {
-    targets: [
-      {
-        target: 'pino/file',
-        level: 'error',
-        options: {
-          destination: `${__dirname}/logs/app.log`,
-          mkdir: true,
-          minLength: 4096, // Buffer before writing
-          sync: false,
-          maxSize: 10485760, // 10 MB
-        }, // Asynchronous logging},
-      },
-      {
-        target: 'pino-pretty',
-      },
-    ],
-  },
+  ...(env === "dev" ? { transport: { target: "pino-pretty" } } : {}),
 });

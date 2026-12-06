@@ -1,106 +1,50 @@
-import { Request, Response, NextFunction } from "express";
-
-import { Boom } from "@hapi/boom";
-import { ErrorProcessor, JsonErrorHandler } from "../utils/errorProcessor";
+import boom, { Boom } from "@hapi/boom";
+import { NextFunction, Request, Response } from "express";
+import { GatewayConfig } from "../config";
 import logger from "../logger";
-import { config } from "../config";
 
-
-const { env } = config;
-export enum errorsHTTP {
-  BadRequest = 400,
-  Unauthorized = 401,
-  Forbidden = 403,
-  NotFound = 404,
-  BadData = 422,
-  ServerError = 500,
+export interface JsonError {
+  message: string;
+  typeError: string;
+  statusCode: number;
+  idRequest: string | null;
+  timestamp: string;
+  stack?: string;
 }
 
-export const msgErrsHTTP: Record<number, string> = {
-  [errorsHTTP.BadRequest]: "Bad Request",
-  [errorsHTTP.Unauthorized]: "Unauthorized",
-  [errorsHTTP.Forbidden]: "Forbidden",
-  [errorsHTTP.NotFound]: "Not Found",
-  [errorsHTTP.ServerError]: "Server Error",
-  [errorsHTTP.BadData]: "Bad data",
-};
+const ENVS_WITH_STACK = ["dev", "uat"];
 
-function errorHandler(
-  err: unknown,
-  req: Request,
-  res: Response,
-  _next: NextFunction
-) {
-  const id = req.id || null;
-  if (err instanceof Error) {
-    const jsonError: JsonErrorHandler = {
-      message: err.message,
-      typeError: msgErrsHTTP[errorsHTTP.ServerError],
-      statusCode: errorsHTTP.ServerError,
-      idRequest: id,
-      timestamp: new Date(new Date().getTime() - 5 * 60 * 60 * 1000),
-    };
-    const stack = err.stack ?? "not stack";
-    if (["dev", "uat"].includes(env)) jsonError.stack = stack;
-    logger.error(
-      `idRequest:${id} Error captured in middleware error-handler ${JSON.stringify(
-        jsonError
-      )}, stack: ${stack}`
-    );
-    new ErrorProcessor(
-      res,
-      jsonError,
-      stack,
-      req,
-      errorsHTTP.ServerError
-    ).processError();
-  } else {
-    const jsonError: JsonErrorHandler = {
-      message: JSON.stringify(err ?? "ERR_UNKNOWN"),
-      typeError: msgErrsHTTP[errorsHTTP.ServerError],
-      statusCode: errorsHTTP.ServerError,
-      idRequest: id,
-      timestamp: new Date(new Date().getTime() - 5 * 60 * 60 * 1000),
-    };
-    new ErrorProcessor(
-      res,
-      jsonError,
-      "stack not defined",
-      req,
-      errorsHTTP.ServerError
-    ).processError();
-  }
-}
-
-function boomErrorHandler(
-  err: Boom,
-  req: Request,
-  res: Response,
-  next: NextFunction
-) {
-  if (!err.isBoom) return next(err);
-  const { output } = err as Boom;
-  const id = req.id || null;
-  const jsonError: JsonErrorHandler = {
-    message: err.message,
-    statusCode: output.statusCode,
-    typeError: output.payload.error,
-    idRequest: id,
-    timestamp: new Date(new Date().getTime() - 5 * 60 * 60 * 1000),
+export function sendError(req: Request, res: Response, error: Boom, stack?: string): void {
+  if (res.headersSent) return void res.end();
+  const { statusCode, payload } = error.output;
+  const body: JsonError = {
+    message: payload.message,
+    typeError: payload.error,
+    statusCode,
+    idRequest: req.id ? String(req.id) : null,
+    timestamp: new Date().toISOString(),
+    ...(stack ? { stack } : {}),
   };
-  const stack = err.stack ?? "stack not defined";
-  if (["dev", "uat"].includes(env)) jsonError.stack = stack;
-  logger.error(
-    `idRequest:${id} Error captured in middleware boom-error-handler`,
-    jsonError
-  );
-  new ErrorProcessor(
-    res,
-    jsonError,
-    stack,
-    req,
-    output.statusCode
-  ).processError();
+  res.status(statusCode).json(body);
 }
 
-export { errorHandler, boomErrorHandler };
+/**
+ * Last middleware. Boom errors keep their status; anything else is a 500 whose
+ * message is hidden outside dev/uat.
+ */
+export function createErrorHandler({ env }: GatewayConfig) {
+  const showStack = ENVS_WITH_STACK.includes(env);
+
+  return (err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const error = boom.isBoom(err)
+      ? err
+      : boom.boomify(err instanceof Error ? err : new Error(String(err)), {
+          statusCode: 500,
+          override: false,
+        });
+    const level = error.output.statusCode >= 500 ? "error" : "warn";
+    logger[level]({ err: error, requestId: req.id }, "request failed");
+    if (error.output.statusCode >= 500 && !showStack) error.output.payload.message = "Internal Server Error";
+    sendError(req, res, error, showStack ? error.stack : undefined);
+  };
+}

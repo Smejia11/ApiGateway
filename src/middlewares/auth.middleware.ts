@@ -1,76 +1,51 @@
-import boom from '@hapi/boom';
-import { Request, Response, NextFunction } from 'express';
-import { PassportConfigurator } from '../auth/config';
+import boom from "@hapi/boom";
+import { NextFunction, Request, Response } from "express";
+import { PassportConfigurator } from "../auth/config";
 
-function checkAdminRole(req: Request, res: Response, next: NextFunction) {
-  const user: any = req.headers.user;
-  if (user.role === 'admin') {
-    next();
-  } else {
-    next(boom.forbidden('se requieren permisos de administrador'));
+type AuthInfo = { message?: string } | string | null | undefined;
+
+function describe(info: AuthInfo | AuthInfo[]): string | undefined {
+  if (!info) return undefined;
+  if (Array.isArray(info)) {
+    const messages = [...new Set(info.map(describe).filter(Boolean))];
+    return messages.length ? messages.join("; ") : undefined;
   }
+  return typeof info === "string" ? info : info.message;
 }
 
-function checkRoles(roles: string[]) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const user: any = req.headers.user;
-    if (roles.includes(user.role)) {
-      next();
-    } else {
-      next(boom.unauthorized('no estas autorizado'));
-    }
+function roleOf(req: Request): unknown {
+  return (req.user as { role?: unknown } | undefined)?.role;
+}
+
+/** Use after AuthMiddleware: the role comes from the verified token, never from a header. */
+export function checkRoles(roles: string[]) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    const role = roleOf(req);
+    if (typeof role === "string" && roles.includes(role)) next();
+    else next(boom.forbidden("Insufficient role"));
   };
 }
 
+export const checkAdminRole = checkRoles(["admin"]);
+
 export class AuthMiddleware {
   constructor(
-    private strategyName:
-      | 'jwtICNN'
-      | 'jwtExternal'
-      | ['jwtICNN', 'jwtExternal']
-      | string
-      | string[],
-    private passportConfigurator: PassportConfigurator,
+    private strategies: string[],
+    private passport: PassportConfigurator,
   ) {
     this.authenticate = this.authenticate.bind(this);
   }
 
-  async authenticate(
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> {
-    this.passportConfigurator.authenticate(
-      this.strategyName,
+  authenticate(req: Request, res: Response, next: NextFunction): void {
+    this.passport.authenticate(
+      this.strategies,
       { session: false },
-      (
-        error: { message: string | Error | null | undefined } | null,
-        user: Express.User | undefined,
-        info:
-          | { message: string | Error | null | undefined }
-          | Array<{ message: string | Error | null | undefined }>
-          | null,
-      ) => {
+      (error: Error | null, user: Express.User | false | undefined, info: AuthInfo | AuthInfo[]) => {
         if (error) return next(boom.unauthorized(error.message));
-        if (!user) {
-          if (info && info instanceof Error)
-            return next(boom.unauthorized(info.message));
-          else if (info) {
-            if (Array.isArray(info))
-              return next(boom.unauthorized(info.join()));
-            return next(boom.unauthorized(info.message));
-          } else return next(boom.unauthorized());
-        }
-
+        if (!user) return next(boom.unauthorized(describe(info) ?? "Invalid token"));
         req.user = user;
         next();
       },
     )(req, res, next);
   }
 }
-
-export {
-  // checkApiKey,
-  checkAdminRole,
-  checkRoles,
-};
