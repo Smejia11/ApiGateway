@@ -1,24 +1,14 @@
 import { Service, TargetRouter } from "..";
-import { passportConfigurator } from "../..";
-import { AuthMiddleware } from "../../../middlewares";
-import { apiLimiter } from "../../../middlewares/rate-limit.middleware";
+import { STRATEGIES } from "../..";
+import { GatewayConfig } from "../../../config";
 
-const autMiddlewareStrategyIncExternal = new AuthMiddleware(
-  ["jwtICNN", "jwtExternal"],
-  passportConfigurator
-);
-export const externalServices = [
-  {
-    service: new Service(
+/** Routes published to external consumers: internal or external JWT is accepted. */
+export function externalServices({ upstreams }: GatewayConfig): Service[] {
+  return [
+    new Service(
       "/external/generateJsonCore",
-      new TargetRouter(
-        "http://localhost:9087",
-        "api",
-        "v1",
-        "core/generateJsonCore"
-      ),
-      apiLimiter
+      new TargetRouter(upstreams.core, "api", "v1", "core/generateJsonCore"),
+      [STRATEGIES.jwt, STRATEGIES.jwtExternal],
     ),
-    authenticateMiddleware: autMiddlewareStrategyIncExternal.authenticate,
-  },
-];
+  ];
+}

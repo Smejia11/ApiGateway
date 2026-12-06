@@ -1,10 +1,12 @@
+import { GatewayConfig } from "../config";
 import { PassportConfigurator } from "./config";
-import jwtStrategyExternal from "./strategies/jwt-external.strategy";
-import jwtStrategy from "./strategies/jwt.strategy";
+import { createJwtStrategy } from "./strategies/jwt.strategy";
 
+export const STRATEGIES = { jwt: "jwt", jwtExternal: "jwtExternal" } as const;
 
-export const passportConfigurator = new PassportConfigurator([
-  { name: "jwtICNN", strategy: jwtStrategy },
-  { name: 'jwtExternal', strategy: jwtStrategyExternal },
-]).configurePassport();
-
+export function createPassport({ tokens }: GatewayConfig): PassportConfigurator {
+  return new PassportConfigurator([
+    { name: STRATEGIES.jwt, strategy: createJwtStrategy(tokens.jwt) },
+    { name: STRATEGIES.jwtExternal, strategy: createJwtStrategy(tokens.jwtExternal) },
+  ]).configurePassport();
+}

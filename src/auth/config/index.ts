@@ -1,28 +1,18 @@
 import passport, { Strategy } from "passport";
 
-export interface IPassportConfigurator {
-  configurePassport: () => void;
-}
-type PassportNameStrategyMap = {
+export type PassportNameStrategyMap = {
   name: string;
   strategy: Strategy;
 };
-export class PassportConfigurator
-  extends passport.Passport
-  implements IPassportConfigurator
-{
+
+/** Own Passport instance, so each gateway (and each test) has its own strategies. */
+export class PassportConfigurator extends passport.Passport {
   constructor(private strategies: PassportNameStrategyMap[]) {
     super();
-    this.configurePassport = this.configurePassport.bind(this);
   }
-  configurePassport() {
-    this.strategies.forEach((strategy) => {
-      this.use(strategy.name, strategy.strategy);
-    });
+
+  configurePassport(): this {
+    this.strategies.forEach(({ name, strategy }) => this.use(name, strategy));
     return this;
-  }
-  findStrategy(name: string) {
-    const res = this.strategies.find((s) => s.name === name);
-    if (!res) throw new Error(`No strategy found with the name ${name}`);
   }
 }
