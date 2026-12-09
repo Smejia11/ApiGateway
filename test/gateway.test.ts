@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import http from "node:http";
+import { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import jwt from "jsonwebtoken";
 import request from "supertest";
@@ -90,6 +92,15 @@ describe("gateway", () => {
       assert.deepEqual(JSON.parse(call.body), payload);
     });
 
+    it("accepts a JSON body with a charset", async () => {
+      await request(app)
+        .post(ROUTE)
+        .auth(token(), { type: "bearer" })
+        .set("Content-Type", "application/json; charset=utf-8")
+        .send(JSON.stringify({ a: 1 }))
+        .expect(200);
+    });
+
     it("answers 404 for routes it does not publish", async () => {
       const res = await request(app).get("/internal/admin").expect(404);
       assert.equal(res.body.message, "Route not found");
@@ -137,6 +148,81 @@ describe("gateway", () => {
       await request(limited).get(ROUTE).auth(token(), auth).expect(200);
       const res = await request(limited).get(ROUTE).auth(token(), auth).expect(429);
       assert.ok(res.headers["ratelimit-reset"]);
+    });
+  });
+
+  describe("request body limits", () => {
+    let small: ReturnType<typeof createApp>;
+    before(() => {
+      small = createApp(testConfig({ UPSTREAM_CORE_URL: upstream.url, BODY_LIMIT_BYTES: "100" }));
+    });
+
+    it("rejects a body over the limit with 413 without reaching the upstream", async () => {
+      const before = upstream.calls.length;
+      const res = await request(small)
+        .post(ROUTE)
+        .auth(token(), { type: "bearer" })
+        .send({ text: "x".repeat(200) })
+        .expect(413);
+      assert.equal(res.body.typeError, "Request Entity Too Large");
+      assert.equal(res.headers.connection, "close");
+      assert.equal(upstream.calls.length, before);
+    });
+
+    it("rejects a body that is not JSON with 415 without reaching the upstream", async () => {
+      const before = upstream.calls.length;
+      await request(small)
+        .post(ROUTE)
+        .auth(token(), { type: "bearer" })
+        .set("Content-Type", "text/plain")
+        .send("hello")
+        .expect(415);
+      await request(small)
+        .post(ROUTE)
+        .auth(token(), { type: "bearer" })
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send("a=1")
+        .expect(415);
+      assert.equal(upstream.calls.length, before);
+    });
+
+    it("rejects a chunked body without Content-Length with 411", async () => {
+      const server = small.listen(0, "127.0.0.1");
+      await new Promise((resolve) => server.once("listening", resolve));
+      try {
+        const { port } = server.address() as AddressInfo;
+        const status = await new Promise<number>((resolve, reject) => {
+          const req = http.request(
+            {
+              host: "127.0.0.1",
+              port,
+              path: ROUTE,
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${token()}`,
+                "content-type": "application/json",
+                "transfer-encoding": "chunked",
+              },
+            },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode ?? 0);
+            },
+          );
+          req.on("error", reject);
+          req.write('{"a":');
+          req.end("1}");
+        });
+        assert.equal(status, 411);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    });
+
+    it("does not affect requests without a body", async () => {
+      await request(small).get(ROUTE).auth(token(), { type: "bearer" }).expect(200);
+      await request(small).post(ROUTE).auth(token(), { type: "bearer" }).set("Content-Length", "0").expect(200);
     });
   });
 });

@@ -15,6 +15,8 @@ export interface GatewayConfig {
   /** Milliseconds to wait for an upstream before answering 504. */
   proxyTimeoutMs: number;
   rateLimit: { windowMs: number; max: number };
+  /** Request body limits checked before proxying (the body itself is not read). */
+  body: { maxBytes: number; contentTypes: string[] };
   tokens: { jwt: JwtConfig; jwtExternal: JwtConfig };
 }
 
@@ -52,6 +54,10 @@ export function loadConfig(env: Env = process.env): GatewayConfig {
     rateLimit: {
       windowMs: integer(env, "RATE_LIMIT_WINDOW_MS", 15 * 60 * 1000),
       max: integer(env, "RATE_LIMIT_MAX", 50),
+    },
+    body: {
+      maxBytes: integer(env, "BODY_LIMIT_BYTES", 1024 * 1024),
+      contentTypes: list(env, "BODY_CONTENT_TYPES", ["application/json"]),
     },
     tokens: {
       jwt: {
