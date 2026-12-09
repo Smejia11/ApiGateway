@@ -8,6 +8,7 @@ import { createPassport } from "./auth";
 import { externalServices } from "./auth/services/externalApi";
 import { GatewayConfig } from "./config";
 import { AuthMiddleware, helmetOptions, loggerMiddleware, validatePermissionPolicy } from "./middlewares";
+import { createBodyGuard } from "./middlewares/body-guard.middleware";
 import { createErrorHandler } from "./middlewares/error-handler.middleware";
 import { createServiceProxy } from "./middlewares/proxy.middleware";
 import { createRateLimiter } from "./middlewares/rate-limit.middleware";
@@ -50,6 +51,7 @@ export function createApp(config: GatewayConfig): express.Application {
 
   const passport = createPassport(config);
   const rateLimiter = createRateLimiter(config);
+  const bodyGuard = createBodyGuard(config.body);
 
   for (const service of externalServices(config)) {
     const auth = new AuthMiddleware(service.strategies, passport);
@@ -57,6 +59,7 @@ export function createApp(config: GatewayConfig): express.Application {
       service.route,
       ...(service.rateLimited ? [rateLimiter] : []),
       auth.authenticate,
+      bodyGuard,
       createServiceProxy(service, config.proxyTimeoutMs),
     );
   }

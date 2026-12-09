@@ -16,6 +16,7 @@ cliente ──► /external/generateJsonCore ──► [CORS · rate limit · JW
 | Autorización | `checkRoles([...])` lee el rol del token ya verificado (`req.user`) y responde 403 si no alcanza. |
 | Proxy | `http-proxy-middleware` reenvía el cuerpo sin parsearlo (*streaming*), conserva sub-rutas y *query string*, y propaga `X-Request-Id`. |
 | Fallos del upstream | 502 inmediato si el servicio está caído; 504 si supera `PROXY_TIMEOUT_MS`. La petición nunca queda colgada. |
+| Cuerpo de la petición | Se revisa sin leerlo, así sigue en *streaming*: sin `Content-Length` (chunked) → 411; más de `BODY_LIMIT_BYTES` → 413 y se cierra la conexión; `Content-Type` fuera de `BODY_CONTENT_TYPES` → 415. El upstream no recibe nada en esos casos. La validación del contenido queda en cada servicio. |
 | Rate limiting | `express-rate-limit` por cliente (50 peticiones / 15 min por defecto), con cabeceras `RateLimit-*` estándar. |
 | Cabeceras de seguridad | Helmet (CSP, `X-Frame-Options: DENY`, HSTS…), `Permissions-Policy` y sin `X-Powered-By`. |
 | CORS | Lista blanca configurable; un origen no permitido recibe 403. |
@@ -55,6 +56,8 @@ Si falta un secreto, el proceso no arranca y dice cuál falta.
 | `CORS_ORIGINS` | `http://localhost:3004` | Orígenes permitidos, separados por coma. |
 | `UPSTREAM_CORE_URL` | `http://localhost:9087` | URL base del servicio core. |
 | `PROXY_TIMEOUT_MS` | `30000` | Tiempo máximo de espera al upstream. |
+| `BODY_LIMIT_BYTES` | `1048576` | Tamaño máximo del cuerpo (1 MiB). |
+| `BODY_CONTENT_TYPES` | `application/json` | Tipos de contenido aceptados para un cuerpo, separados por coma. |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX` | `900000` / `50` | Ventana y límite por cliente. |
 | `JWT_SECRET` / `JWT_ALGORITHM` | — / `HS256` | Tokens internos. **Obligatorio.** |
 | `JWT_SECRET_SERVICES` / `JWT_ALGORITHM_SERVICES` | — / `HS256` | Tokens de consumidores externos. **Obligatorio.** |
@@ -63,7 +66,7 @@ Si falta un secreto, el proceso no arranca y dice cuál falta.
 ## Pruebas
 
 ```bash
-npm test          # 27 pruebas con node:test + Supertest
+npm test          # 32 pruebas con node:test + Supertest
 npm run lint
 npm run typecheck
 ```
@@ -73,6 +76,7 @@ Las pruebas de integración levantan un upstream HTTP real y firman tokens reale
 - token ausente, firmado con otro secreto, expirado o con otro algoritmo (401)
 - reenvío de ruta, sub-ruta, *query string*, cuerpo JSON y `X-Request-Id`
 - `X-Request-Id` mal formado (espacios, comillas, markup, no ASCII, más de 128 caracteres): se reemplaza por un UUID
+- cuerpo sin `Content-Length` (411), demasiado grande (413) o que no es JSON (415), sin llegar al upstream
 - upstream caído (502) y lento (504)
 - cabeceras de seguridad, CORS (403) y rate limiting (429)
 

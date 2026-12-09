@@ -20,6 +20,7 @@ describe("loadConfig", () => {
     assert.equal(config.env, "prod");
     assert.equal(config.port, 9091);
     assert.equal(config.tokens.jwt.algorithm, "HS256");
+    assert.deepEqual(config.body, { maxBytes: 1024 * 1024, contentTypes: ["application/json"] });
   });
 
   it("parses lists and rejects invalid numbers", () => {
