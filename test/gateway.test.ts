@@ -64,6 +64,17 @@ describe("gateway", () => {
       assert.equal(res.headers["x-request-id"], "trace-123");
     });
 
+    it("replaces a malformed request id instead of forwarding or logging it", async () => {
+      const res = await request(app)
+        .get(ROUTE)
+        .set("X-Request-Id", 'evil id"<script>')
+        .auth(token(), { type: "bearer" })
+        .expect(200);
+      const id = res.headers["x-request-id"];
+      assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.equal(upstream.calls.at(-1)!.headers["x-request-id"], id);
+    });
+
     it("keeps sub-paths and query strings", async () => {
       await request(app).get(`${ROUTE}/42?lang=es`).auth(token(), { type: "bearer" }).expect(200);
       assert.equal(upstream.calls.at(-1)!.url, `${TARGET_PATH}/42?lang=es`);

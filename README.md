@@ -20,6 +20,7 @@ cliente ──► /external/generateJsonCore ──► [CORS · rate limit · JW
 | Cabeceras de seguridad | Helmet (CSP, `X-Frame-Options: DENY`, HSTS…), `Permissions-Policy` y sin `X-Powered-By`. |
 | CORS | Lista blanca configurable; un origen no permitido recibe 403. |
 | Logs | Pino en JSON a stdout con id de petición; `Authorization` y `Cookie` se ocultan (`[Redacted]`). |
+| Id de petición | Un `X-Request-Id` del cliente solo se acepta si cumple `[A-Za-z0-9._:-]`, de 1 a 128 caracteres; si no, se genera un UUID. El valor se devuelve en la respuesta, se reenvía al upstream y se escribe en los logs, así que el cliente no puede meter espacios, comillas ni markup (CWE-117). La validación usa [`express-validator-regex-timeout-sm`](https://github.com/Smejia11/express-validator-regex-timeout-sm): tipo, longitud antes de la regex, coincidencia completa y límite de tiempo, con fallo cerrado. Cuesta unos 0,1 ms por petición que trae el header. |
 | Errores | Formato JSON único (`message`, `statusCode`, `idRequest`, `timestamp` ISO). La traza solo aparece en `dev`/`uat`. |
 | Operación | `GET /health` para *probes*; apagado ordenado con SIGTERM (termina las peticiones en curso). |
 
@@ -62,7 +63,7 @@ Si falta un secreto, el proceso no arranca y dice cuál falta.
 ## Pruebas
 
 ```bash
-npm test          # 23 pruebas con node:test + Supertest
+npm test          # 27 pruebas con node:test + Supertest
 npm run lint
 npm run typecheck
 ```
@@ -71,6 +72,7 @@ Las pruebas de integración levantan un upstream HTTP real y firman tokens reale
 
 - token ausente, firmado con otro secreto, expirado o con otro algoritmo (401)
 - reenvío de ruta, sub-ruta, *query string*, cuerpo JSON y `X-Request-Id`
+- `X-Request-Id` mal formado (espacios, comillas, markup, no ASCII, más de 128 caracteres): se reemplaza por un UUID
 - upstream caído (502) y lento (504)
 - cabeceras de seguridad, CORS (403) y rate limiting (429)
 
